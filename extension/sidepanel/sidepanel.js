@@ -119,7 +119,7 @@ function renderVideos() {
           <span class="chip">${esc(v.platform)}</span>
           <span class="link" title="${esc(link)}">${esc(link.replace(/^https?:\/\/(www\.)?/, '') || 'No source link')}</span>
           ${v.drm ? '<span class="warn">DRM-protected: cannot be processed</span>'
-            : !v.usable ? '<span class="warn">No source found. Open the post itself.</span>' : ''}
+            : !v.usable ? '<span class="warn">No post link found. Sponsored posts have none: open the post itself.</span>' : ''}
         </div>
       </div>
       <div class="actions">

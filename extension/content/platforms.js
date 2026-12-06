@@ -129,9 +129,16 @@
     {
       name: 'Instagram',
       host: /(^|\.)instagram\.com$/,
-      permalink: (v) =>
-        nearestLink(v, 'a[href*="/reel/"], a[href*="/p/"]', (u) => /\/(reel|p)\/[\w-]+/.test(u)) ||
-        (isMainVideo(v) ? pageMatches(/^\/(reels?|p)\/[\w-]+/) : null),
+      // Feed posts are <article>s whose header link sits far above the video, so look in the whole
+      // article first. Post links are /p/CODE/, /reel/CODE/ or /reels/CODE/ (optionally after /username).
+      permalink: (v) => {
+        const isPost = (u) => /\/(reels?|p)\/[\w-]+/.test(new URL(u).pathname);
+        const art = v.closest('article');
+        const own = art && [...art.querySelectorAll('a[href]')].map((a) => abs(a.getAttribute('href'))).find((u) => u && isPost(u));
+        return own ||
+          nearestLink(v, 'a[href*="/reel/"], a[href*="/reels/"], a[href*="/p/"]', isPost) ||
+          (isMainVideo(v) ? pageMatches(/^\/(reels?|p)\/[\w-]+/) : null);
+      },
       resolve: igResolve,
     },
     {

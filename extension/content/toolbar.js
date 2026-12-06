@@ -171,7 +171,7 @@
       const info = SF.describe(v);
       for (const b of Object.values(bar.btn)) {
         b.disabled = !info.usable && !bar.busy.size;
-        if (!info.usable) b.title = info.drm ? 'DRM-protected video: cannot be processed' : 'No source found. Open the post itself and try again.';
+        if (!info.usable) b.title = info.drm ? 'DRM-protected video: cannot be processed' : 'No post link found (sponsored posts have none). Open the post itself and try again.';
       }
       bar.el.style.top = `${Math.max(r.top, 0) + 10}px`;
       bar.el.style.left = `${Math.min(r.right, innerWidth) - bar.el.offsetWidth - 10}px`;
