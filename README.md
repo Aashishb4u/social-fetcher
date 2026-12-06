@@ -144,3 +144,5 @@ cd backend && .venv/bin/pytest -q
 
 Download or transcribe only videos you own or have permission to use. The tool
 does not bypass DRM, paywalls or private accounts.
+=======
+# social-fetcher
