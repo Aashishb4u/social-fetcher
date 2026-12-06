@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Social Fetcher</title>
+  <link rel="stylesheet" href="sidepanel.css" />
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><img src="../icons/48.png" alt="" width="28" height="28" /> Social Fetcher</div>
+    <span id="status" class="pill" role="status">Checking…</span>
+  </header>
+
+  <section id="offline" class="banner" hidden>
+    <strong>Local backend is not running</strong>
+    <p>Downloads and transcription run on your computer. Open a terminal and start the backend:</p>
+    <div class="code"><code id="startCmd">cd social-fetcher/backend && ./run.sh</code>
+      <button class="icon-btn" id="copyCmd" title="Copy command" aria-label="Copy command">⧉</button></div>
+    <p class="muted">First time? See README.md for setup. This panel reconnects automatically.</p>
+  </section>
+
+  <nav class="tabs" role="tablist">
+    <button role="tab" class="tab active" data-view="page" aria-selected="true">This page <span id="count" class="count">0</span></button>
+    <button role="tab" class="tab" data-view="history" aria-selected="false">History</button>
+  </nav>
+
+  <main>
+    <section id="view-page" class="view">
+      <div id="videos" class="list"></div>
+      <div id="empty" class="empty" hidden>
+        <p id="emptyText">No videos detected on this page yet.</p>
+        <p class="muted" id="emptyHint">Scroll to a video or press play, then refresh.</p>
+        <button class="btn ghost" id="rescan">Refresh</button>
+      </div>
+      <div class="upload">
+        <label class="btn ghost full" for="file">Transcribe a local file…</label>
+        <input type="file" id="file" accept="video/*,audio/*" hidden />
+        <p class="muted small">For videos you own that the site does not allow downloading.</p>
+      </div>
+    </section>
+
+    <section id="view-history" class="view" hidden>
+      <div id="history" class="list"></div>
+      <div id="historyEmpty" class="empty" hidden><p>No transcripts yet.</p></div>
+    </section>
+  </main>
+
+  <aside id="viewer" class="viewer" hidden aria-modal="true" role="dialog" aria-labelledby="vTitle">
+    <div class="viewer-head">
+      <button class="icon-btn" id="vBack" aria-label="Back">←</button>
+      <div class="grow"><h2 id="vTitle"></h2><div id="vMeta" class="muted small"></div></div>
+    </div>
+    <div class="viewer-actions">
+      <button class="btn" id="vCopy">Copy transcript</button>
+      <button class="btn ghost" id="vDownload">Download .txt</button>
+      <label class="toggle small"><input type="checkbox" id="vStamps" /> Timestamps</label>
+    </div>
+    <div id="vText" class="transcript" tabindex="0"></div>
+  </aside>
+
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+  <script src="sidepanel.js"></script>
+</body>
+</html>
