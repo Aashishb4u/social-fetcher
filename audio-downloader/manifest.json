@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Audio Downloader",
+  "version": "1.0",
+  "description": "Finds audio files on the current page and downloads them.",
+  "minimum_chrome_version": "110",
+  "permissions": ["webRequest", "downloads", "storage", "scripting"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "action": { "default_title": "Audio on this page", "default_popup": "popup.html" }
+}
