@@ -6,6 +6,7 @@ A collection of small, independent tools. Each one lives in its own folder.
 |------|--------------|
 | [social-fetcher](social-fetcher/) | Chrome extension and local backend: download and transcribe videos from social sites |
 | [audio-downloader](audio-downloader/) | Chrome extension: find audio files on the current page and download them |
+| [teleprompter](teleprompter/) | Next.js web app: paste a script and read it as it scrolls, moving back or ahead at any time, with a second device as a remote |
 
 ## Adding a tool
 
