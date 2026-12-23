@@ -1,4 +1,5 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import { renderSVG } from "uqr";
 import { WebSocket } from "ws";
 
 const SCRIPT = Array.from({ length: 14 }, (_, p) =>
@@ -41,7 +42,7 @@ const device = async (browser: Browser, options: object) => {
   return page;
 };
 const codeOn = async (page: Page) =>
-  (await page.getByLabel(/^Session code/).textContent({ timeout: 5000 }))!.replace(/\s/g, "");
+  (await page.getByLabel(/^Session code/).first().textContent({ timeout: 5000 }))!.replace(/\s/g, "");
 
 async function join(page: Page, code: string) {
   await page.getByLabel("Join with a code").fill(code.toLowerCase());
@@ -167,7 +168,7 @@ test("changes made at the same moment end the same everywhere", async ({ browser
 test("the script itself is shared, and a guest gets their own back", async ({ browser }) => {
   const [host, guest] = await Promise.all([device(browser, LAPTOP), device(browser, LAPTOP)]);
   await editor(guest).fill("My own notes.");
-  await button(host, "Get a code").click();
+  await button(host, "Connect device").click();
   await join(guest, await codeOn(host));
   await expect(guest.getByText("Your script will scroll here.")).toBeVisible();
   await editor(host).fill("Written on the laptop. Then more.");
@@ -258,6 +259,55 @@ test("wrong codes are limited per visitor, also behind a proxy", async ({ baseUR
   expect(await tryCode("203.0.113.2")).toBe("unknown");
 });
 
+test("scanning the QR code joins with nothing to type, beside a device that typed the code", async ({ browser }) => {
+  const host = await device(browser, LAPTOP);
+  await editor(host).fill(SCRIPT);
+  await button(host, "Start teleprompter").click();
+  await button(host, "Connect device").click();
+  const dialog = host.getByRole("dialog", { name: "Connect device" });
+  const code = await codeOn(host);
+  const origin = (await dialog.locator("b").textContent())!;
+  const picture = `data:image/svg+xml,${encodeURIComponent(renderSVG(`${origin}/#join=${code}`, { border: 4 }))}`;
+  await expect(dialog.getByRole("img")).toHaveAttribute("src", picture);
+
+  const phone = await (await browser.newContext(PHONE)).newPage();
+  await phone.goto(`/#join=${code}`);
+  await expect(button(phone, "Pause")).toBeVisible(); // already the remote
+  await expect(phone).not.toHaveURL(/join/);
+  await expect(dialog).toBeHidden(); // closes by itself
+
+  const second = await device(browser, LAPTOP);
+  await join(second, code);
+  await expect(phone.getByText("2 other devices connected")).toBeVisible();
+  await button(phone, "Pause").click();
+  await expect(button(second, "Play")).toBeVisible();
+  await position(second).fill("0.5");
+  await together(second, host);
+  await together(second, phone);
+
+  await phone.reload();
+  await expect(phone.getByText("2 other devices connected")).toBeVisible();
+});
+
+test("Escape closes the QR code without leaving the teleprompter, and an old link is explained", async ({ browser }) => {
+  const host = await device(browser, LAPTOP);
+  await editor(host).fill(SCRIPT);
+  await button(host, "Start teleprompter").click();
+  await button(host, "Connect device").click();
+  await expect(host.getByRole("dialog")).toBeVisible();
+  await host.keyboard.press("Escape");
+  await expect(host.getByRole("dialog")).toBeHidden();
+  await expect(host.getByRole("region", { name: "Script" })).toBeVisible();
+
+  const phone = await (await browser.newContext(PHONE)).newPage();
+  await phone.goto("/#join=AAAAAA");
+  await expect(phone.getByText("No session has that code. Check it and try again.")).toBeVisible();
+  await expect(phone).not.toHaveURL(/join/);
+  // A link scanned into the tab that is already open works as well.
+  await phone.evaluate((code) => { location.hash = `join=${code}`; }, await codeOn(host));
+  await expect(button(phone, "Pause")).toBeVisible();
+});
+
 test("remote and editor fit small screens", async ({ browser }) => {
   const { host, remote } = await pair(browser);
   for (const [width, height] of [[320, 640], [390, 844], [768, 1024], [844, 390], [1280, 800]]) {
@@ -268,6 +318,12 @@ test("remote and editor fit small screens", async ({ browser }) => {
     expect(spill, `${width}x${height}`).toEqual([]);
     expect(await remote.locator(".screen").evaluate((el) => el.clientHeight)).toBeGreaterThan(80);
   }
+  // A screen with company has the most buttons; they must still stay clear of the reading line.
+  await host.setViewportSize({ width: 320, height: 640 });
+  await wake(host);
+  await expect(button(host, "Use as remote")).toBeVisible();
+  expect(await host.locator(".bar").evaluate((el) => el.getBoundingClientRect().top)).toBeGreaterThan(640 * 0.34 + 20);
+  await host.setViewportSize(LAPTOP.viewport);
   await button(host, "Edit script").click({ force: true }).catch(async () => { await wake(host); await button(host, "Edit script").click(); });
   for (const width of [320, 390, 768, 1024]) {
     await host.setViewportSize({ width, height: 800 });

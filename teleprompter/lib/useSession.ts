@@ -8,6 +8,12 @@ const SEND_MS = 50;
 const STALE = -2; // epoch of a device that must take the session's position, whoever set it
 const RETRY_MS = [500, 1000, 2000, 4000];
 
+/** A scanned QR code opens `#join=CODE`. It stays in the address until the server answers. */
+const scannedCode = () => new URLSearchParams(location.hash.slice(1)).get("join");
+const clearScanned = () => {
+  if (scannedCode()) history.replaceState(history.state, "", location.pathname + location.search);
+};
+
 /** Where the session says the script should be. */
 export type Goal = { anchor: number; at: number; moving: boolean };
 
@@ -101,6 +107,7 @@ export function useSession({ role, snapshot, onState, onEnd }: {
 
   const forget = useCallback(() => {
     reset();
+    clearScanned();
     try { sessionStorage.removeItem(STORAGE_KEY); } catch { /* storage blocked */ }
   }, [reset]);
 
@@ -128,6 +135,7 @@ export function useSession({ role, snapshot, onState, onEnd }: {
       retries.current = 0;
       code.current = message.code;
       accepted.current = true;
+      clearScanned();
       try {
         sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ code: message.code, guest: isGuest.current }));
       } catch { /* storage blocked: a refresh leaves the session */ }
@@ -216,19 +224,34 @@ export function useSession({ role, snapshot, onState, onEnd }: {
     open(typed.toUpperCase().replace(/[^A-Z0-9]/g, ""), true);
   }, [open]);
 
-  // Come back to the session after a refresh.
+  // Join the session of a scanned link, or come back to the session after a refresh.
   useEffect(() => {
+    const scan = () => {
+      const scanned = scannedCode();
+      if (!scanned) return;
+      // Leave properly first, so a guest gets their own script back before taking the next one.
+      if (accepted.current && scanned !== code.current) leave();
+      if (scanned !== code.current) join(scanned);
+      else clearScanned();
+    };
+    addEventListener("hashchange", scan);
     let saved: { code: string; guest: boolean } | null = null;
     try { saved = JSON.parse(sessionStorage.getItem(STORAGE_KEY) ?? "null"); } catch { /* storage blocked */ }
-    if (saved?.code) open(saved.code, saved.guest, true);
+    if (saved?.code && (!scannedCode() || scannedCode() === saved.code)) {
+      open(saved.code, saved.guest, true);
+      clearScanned();
+    } else scan();
     return () => {
+      removeEventListener("hashchange", scan);
+      code.current = null;
+      accepted.current = false;
       wanted.current = false;
       clearTimeout(retryTimer.current);
       const old = socket.current;
       socket.current = null;
       old?.close();
     };
-  }, [open]);
+  }, [join, leave, open]);
 
   useEffect(() => { if (live.current) post({ t: "role", role: roleNow() }); }, [role]);
 

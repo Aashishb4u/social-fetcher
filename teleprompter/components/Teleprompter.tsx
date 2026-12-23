@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { clamp, countWords, DEFAULTS, parseScript, secondsFor, SIZE, WPM, type Settings } from "@/lib/script";
 import { SCRIPT_MAX } from "@/lib/session";
 import { useSession } from "@/lib/useSession";
+import { ConnectDialog } from "./ConnectDialog";
 import { DurationField, FlipSwitches, SizeSlider, SpeedSlider } from "./Controls";
 import { Preview } from "./Preview";
 import { PrompterView } from "./PrompterView";
@@ -37,6 +38,8 @@ export function Teleprompter() {
   const [playing, setPlaying] = useState(false);
   const [anchor, setAnchor] = useState(0);
   const joined = useRef(false); // a guest has been taken to the remote once
+  const [connecting, setConnecting] = useState(false);
+  const closeConnect = useCallback(() => setConnecting(false), []);
 
   const paragraphs = useMemo(() => parseScript(script), [script]);
   const words = useMemo(() => countWords(script), [script]);
@@ -120,17 +123,24 @@ export function Teleprompter() {
     }
   }, [changePlaying, link]);
 
+  const connectDevice = () => {
+    if (session.status === "off") session.create();
+    setConnecting(true);
+  };
+  const dialog = <ConnectDialog session={session} open={connecting} onClose={closeConnect} />;
+
   if (view !== "edit") {
-    return <PrompterView paragraphs={paragraphs} seconds={seconds} settings={settings} startAnchor={anchor}
+    return <><PrompterView paragraphs={paragraphs} seconds={seconds} settings={settings} startAnchor={anchor}
       playing={playing} session={session} remote={view === "remote"}
-      onPlaying={changePlaying} onChange={change} onRemote={(on) => setView(on ? "remote" : "screen")} onExit={exit} />;
+      onPlaying={changePlaying} onChange={change} onRemote={(on) => setView(on ? "remote" : "screen")} onConnect={connectDevice} onExit={exit} />{dialog}</>;
   }
 
   return (
+    <>
     <main className="editor">
       <header>
         <h1>Teleprompter</h1>
-        <SessionPanel session={session} />
+        <SessionPanel session={session} onConnect={connectDevice} />
       </header>
 
       <div className="sheet">
@@ -159,5 +169,7 @@ export function Teleprompter() {
         </button>
       </div>
     </main>
+    {dialog}
+    </>
   );
 }
