@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Audio Downloader</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body { width: 340px; margin: 0; padding: 12px; font: 14px system-ui; }
+      h1 { font-size: 15px; margin: 0 0 8px; }
+      ul { list-style: none; margin: 0; padding: 0; }
+      li { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid #8884; }
+      .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .size { opacity: .7; font-size: 12px; white-space: nowrap; }
+      p { margin: 8px 0 0; }
+    </style>
+  </head>
+  <body>
+    <h1>Audio on this page</h1>
+    <ul id="list"></ul>
+    <p id="status" role="status">Searching…</p>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

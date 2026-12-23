@@ -33,6 +33,8 @@
 
   // ---------- Instagram: same media API the website itself calls ----------
   const IG_APP_ID = '936619743392459';
+  // A post shortcode is 10-12 chars. The length rule keeps /reels/audio/<id>/ (the sound's page) out.
+  const IG_POST = /\/(?:reels?|p)\/([\w-]{10,12})(?:\/|$)/;
   const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
   const shortcodeToId = (code) => [...code.slice(0, 11)].reduce((n, c) => n * 64n + BigInt(B64.indexOf(c)), 0n).toString();
 
@@ -57,15 +59,51 @@
     return out.sort((a, b) => b.height - a.height);
   }
 
-  async function igResolve(video) {
-    const link = rules[0].permalink(video);
-    const code = link?.match(/\/(?:reels?|p)\/([\w-]+)/)?.[1];
-    if (!code) throw new Error('Could not find this post’s link. Open the post or reel itself and try again.');
+  async function igItem(code) {
     const res = await fetch(`/api/v1/media/${shortcodeToId(code)}/info/`, {
       credentials: 'include', headers: { 'x-ig-app-id': IG_APP_ID },
     });
     if (!res.ok) throw new Error(`Instagram refused the request (HTTP ${res.status}). Make sure you are signed in.`);
-    let item = (await res.json()).items?.[0];
+    return (await res.json()).items?.[0];
+  }
+  const igTitle = (item) => (item.caption?.text || '').split('\n')[0].slice(0, 80) || null;
+
+  // Thumbnails are offered only on a profile's Reels grid (/username/reels/).
+  const isReelsGrid = () => /^\/[\w.]+\/reels\/?$/.test(location.pathname);
+  const reelCode = (a) => (isReelsGrid()
+    && new URL(a.href, location.href).pathname.match(IG_POST)?.[1]) || null;
+  // Reels seen on this grid. Instagram removes off-screen tiles, so keep them until the page changes.
+  const seenReels = new Map();
+  let seenPath = '';
+  function reels() {
+    if (seenPath !== location.pathname) { seenReels.clear(); seenPath = location.pathname; }
+    for (const a of document.querySelectorAll('a[href*="/reel/"]')) {
+      const code = reelCode(a);
+      if (!code) continue;
+      const bg = a.querySelector('[style*="background-image"]')?.style.backgroundImage.match(/url\("?([^")]+)/)?.[1];
+      seenReels.set(code, { code, preview: bg || seenReels.get(code)?.preview || null });
+    }
+    return [...seenReels.values()];
+  }
+  async function reelCover(code) {
+    const item = await igItem(code);
+    // Several sizes are listed; take the largest (the cover in full resolution).
+    const area = (c) => (c.width || 0) * (c.height || 0);
+    const url = (item?.image_versions2?.candidates || []).reduce((a, c) => (!a || area(c) > area(a) ? c : a), null)?.url;
+    if (!url) throw new Error('Instagram gave no thumbnail for this reel.');
+    return { url, title: igTitle(item) };
+  }
+
+  async function igResolve(video) {
+    const link = rules[0].permalink(video);
+    const code = link && new URL(link).pathname.match(IG_POST)?.[1];
+    if (!code) throw new Error('Could not find this post’s link. Open the post or reel itself and try again.');
+    return igResolveCode(code);
+  }
+
+  // Also used by the Reels grid download button, which has a shortcode but no <video>.
+  async function igResolveCode(code) {
+    let item = await igItem(code);
     // shortcut: carousel posts use their first video slide; pick by visible slide if users need others.
     if (item?.carousel_media) item = item.carousel_media.find((m) => m.video_versions || m.video_dash_manifest) || item;
     const variants = item ? igVariants(item) : [];
@@ -73,7 +111,7 @@
     return {
       variants,
       key: `https://www.instagram.com/reel/${code}/`,
-      title: (item.caption?.text || '').split('\n')[0].slice(0, 80) || null,
+      title: igTitle(item),
       duration: item.video_duration || null,
       thumbnail: item.image_versions2?.candidates?.[0]?.url || null,
     };
@@ -132,14 +170,19 @@
       // Feed posts are <article>s whose header link sits far above the video, so look in the whole
       // article first. Post links are /p/CODE/, /reel/CODE/ or /reels/CODE/ (optionally after /username).
       permalink: (v) => {
-        const isPost = (u) => /\/(reels?|p)\/[\w-]+/.test(new URL(u).pathname);
+        const isPost = (u) => IG_POST.test(new URL(u).pathname);
         const art = v.closest('article');
         const own = art && [...art.querySelectorAll('a[href]')].map((a) => abs(a.getAttribute('href'))).find((u) => u && isPost(u));
         return own ||
           nearestLink(v, 'a[href*="/reel/"], a[href*="/reels/"], a[href*="/p/"]', isPost) ||
-          (isMainVideo(v) ? pageMatches(/^\/(reels?|p)\/[\w-]+/) : null);
+          (isMainVideo(v) && IG_POST.test(location.pathname) ? location.href.split('#')[0] : null);
       },
       resolve: igResolve,
+      reelCode,
+      reelCover,
+      reelResolve: igResolveCode,
+      isReelsGrid,
+      reels,
     },
     {
       name: 'X',
@@ -197,5 +240,7 @@
   ];
 
   const rule = rules.find((r) => r.host.test(location.hostname)) || { name: 'Web', permalink: () => null };
-  window.__SF = { platform: rule.name, permalink: rule.permalink, resolve: rule.resolve || null, hasSource: rule.hasSource || null };
+  window.__SF = { platform: rule.name, permalink: rule.permalink, resolve: rule.resolve || null, hasSource: rule.hasSource || null,
+    reelCode: rule.reelCode || null, reelCover: rule.reelCover || null, reelResolve: rule.reelResolve || null, isReelsGrid: rule.isReelsGrid || null,
+    reels: rule.reels || (() => []) };
 })();

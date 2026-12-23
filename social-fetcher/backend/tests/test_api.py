@@ -23,6 +23,7 @@ os.environ.setdefault("SF_WHISPER_MODEL", "tiny")
 
 from fastapi.testclient import TestClient  # noqa: E402
 
+from app import media  # noqa: E402
 from app.main import app  # noqa: E402
 
 H = {"X-SF-Client": "test"}
@@ -247,3 +248,109 @@ def test_mp3_from_variants_reads_audio_stream_only(client, split_streams):
 def test_mp3_silent_video_errors(client, server):
     j = wait(client, client.post("/download", json={"page_url": f"{server}/silent.mp4", "format": "mp3"}, headers=H).json())
     assert j["status"] == "error" and "audio" in j["error"].lower()
+
+
+@pytest.fixture()
+def fake_gemini(monkeypatch):
+    """A local stand-in for the Gemini API that records what the backend sends."""
+    seen = {}
+    mode = {"reply": "good"}
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a): pass
+
+        def do_POST(self):
+            import json as _j
+            body = _j.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            seen["key"] = self.headers.get("x-goog-api-key")
+            seen["path"] = self.path
+            seen["has_audio"] = any("inline_data" in p for p in body["contents"][0]["parts"])
+            seen["prompt"] = body["contents"][0]["parts"][-1]["text"]
+            if mode["reply"] == "denied":
+                self.send_response(403); self.end_headers(); self.wfile.write(b"{}"); return
+            text = (_j.dumps({"segments": [{"start": 0, "end": 3, "text": "Hello world. This is a corrected transcription test, refined."}]})
+                    if mode["reply"] == "good" else "not json")
+            out = _j.dumps({"candidates": [{"content": {"parts": [{"text": text}]}}]}).encode()
+            self.send_response(200); self.send_header("Content-Type", "application/json"); self.end_headers(); self.wfile.write(out)
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    monkeypatch.setenv("SF_GEMINI_BASE", f"http://127.0.0.1:{srv.server_address[1]}/v1beta")
+    yield seen, mode
+    srv.shutdown()
+
+
+def test_gemini_refines_draft_with_audio(client, server, fake_gemini):
+    seen, _ = fake_gemini
+    body = {"page_url": f"{server}/clip.mp4", "key": "test:gem-1"}
+    j = wait(client, client.post("/transcribe", json=body, headers={**H, "X-Gemini-Key": "AIza-test-key"}).json())
+    assert j["status"] == "done", j.get("error")
+    item = client.get(f"/history/{j['result']['transcript_id']}").json()
+    assert item["engine"] == "whisper+gemini" and "refined" in item["text"]
+    assert seen["key"] == "AIza-test-key" and seen["has_audio"] and "Draft language" in seen["prompt"]
+    assert "AIza-test-key" not in str(j)  # the key never comes back in job data
+    # a plain-Whisper transcript is not reused once a key exists; a refined one is
+    again = wait(client, client.post("/transcribe", json=body, headers={**H, "X-Gemini-Key": "AIza-test-key"}).json())
+    assert again["result"]["reused"] is True
+
+
+def test_gemini_upgrades_existing_whisper_transcript(client, server, fake_gemini):
+    body = {"page_url": f"{server}/clip.mp4", "key": "test:gem-2"}
+    j1 = wait(client, client.post("/transcribe", json=body, headers=H).json())
+    assert client.get(f"/history/{j1['result']['transcript_id']}").json()["engine"] == "whisper"
+    j2 = wait(client, client.post("/transcribe", json=body, headers={**H, "X-Gemini-Key": "k"}).json())
+    assert j2["result"]["reused"] is False
+    assert client.get(f"/history/{j2['result']['transcript_id']}").json()["engine"] == "whisper+gemini"
+
+
+def test_gemini_failure_keeps_whisper_draft(client, server, fake_gemini):
+    _, mode = fake_gemini
+    mode["reply"] = "denied"
+    j = wait(client, client.post("/transcribe", json={"page_url": f"{server}/clip.mp4", "key": "test:gem-3"},
+                                 headers={**H, "X-Gemini-Key": "bad"}).json())
+    assert j["status"] == "done" and "rejected the key" in j["result"]["note"]
+    assert client.get(f"/history/{j['result']['transcript_id']}").json()["engine"] == "whisper"
+    mode["reply"] = "garbage"
+    j = wait(client, client.post("/transcribe", json={"page_url": f"{server}/clip.mp4", "key": "test:gem-4"},
+                                 headers={**H, "X-Gemini-Key": "k"}).json())
+    assert j["status"] == "done" and "unusable" in j["result"]["note"]
+
+
+@pytest.fixture(scope="session")
+def thumbs(server):
+    www = TMP / "www"
+    for name in ("thumb.png", "thumb.webp"):
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=1280x720", "-frames:v", "1",
+                        str(www / name)], check=True)
+    return server
+
+
+def test_thumbnail_from_page_resolved_url(client, thumbs):
+    body = {"variants": [{"url": f"{thumbs}/v.mp4"}], "key": "test:thumb-1", "platform": "Instagram", "title": "IG reel",
+            "format": "thumbnail", "thumbnail_url": f"{thumbs}/thumb.png", "deliver": "browser"}
+    j = wait(client, client.post("/download", json=body, headers=H).json())
+    assert j["status"] == "done", j.get("error")
+    assert j["result"]["filename"] == "Instagram - IG reel (thumbnail).png"
+    r = client.get(j["result"]["file_url"])
+    assert r.headers["content-type"] == "image/png" and r.content[:4] == b"\x89PNG"
+
+
+def test_thumbnail_webp_becomes_jpeg_and_bad_urls_are_skipped(client, thumbs):
+    body = {"page_url": f"{thumbs}/clip.mp4", "platform": "YouTube", "title": "clip", "format": "thumbnail",
+            "thumbnail_url": f"{thumbs}/missing.jpg", "thumbnail": f"{thumbs}/thumb.webp", "deliver": "browser"}
+    j = wait(client, client.post("/download", json=body, headers=H).json())
+    assert j["status"] == "done", j.get("error")
+    assert j["result"]["filename"].endswith("(thumbnail).jpg")
+    out = TMP / "t.jpg"
+    out.write_bytes(client.get(j["result"]["file_url"]).content)
+    assert _codecs(out) == ["mjpeg"]
+
+
+def test_thumbnail_missing_reports_error(client, server):
+    j = wait(client, client.post("/download", json={"page_url": f"{server}/clip.mp4", "format": "thumbnail"}, headers=H).json())
+    assert j["status"] == "error" and "thumbnail" in j["error"].lower()
+
+
+def test_safe_name_is_accepted_by_chrome():
+    assert media.safe_name("~a​b‍⁦c\x07d e~.") == "a b c d e"
+    assert media.safe_name("‏~.") == "video"

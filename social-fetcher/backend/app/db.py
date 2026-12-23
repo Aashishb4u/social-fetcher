@@ -48,6 +48,8 @@ def init():
     config.DATA_DIR.mkdir(parents=True, exist_ok=True)
     with connect() as c:
         c.executescript(SCHEMA)
+        if "engine" not in {r["name"] for r in c.execute("PRAGMA table_info(transcripts)")}:
+            c.execute("ALTER TABLE transcripts ADD COLUMN engine TEXT")  # added later; older rows are plain Whisper
 
 
 def add_transcript(**fields) -> dict:
@@ -61,7 +63,7 @@ def add_transcript(**fields) -> dict:
 def list_transcripts(limit: int = 100) -> list[dict]:
     with connect() as c:
         rows = c.execute(
-            "SELECT id, source_url, platform, title, thumbnail, duration, language, created_at,"
+            "SELECT id, source_url, platform, title, thumbnail, duration, language, engine, created_at,"
             " substr(text, 1, 200) AS preview FROM transcripts ORDER BY created_at DESC LIMIT ?",
             (limit,),
         ).fetchall()

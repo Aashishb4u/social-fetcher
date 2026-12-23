@@ -59,10 +59,11 @@
       if (!tracked.has(idOf(v)) && visible(v)) tracked.set(idOf(v), v);
     }
     const videos = [...tracked.values()].map(SF.describe);
-    const key = JSON.stringify(videos);
+    const reels = SF.reels();
+    const key = JSON.stringify([videos, reels]);
     if (key !== lastReport) {
       lastReport = key;
-      chrome.runtime.sendMessage({ type: 'videos', url: location.href, videos }).catch(() => {});
+      chrome.runtime.sendMessage({ type: 'videos', url: location.href, videos, reels }).catch(() => {});
     }
     SF.listeners.forEach((fn) => fn());
   }

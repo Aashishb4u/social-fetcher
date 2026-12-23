@@ -4,6 +4,7 @@ import json
 import re
 import shutil
 import subprocess
+import unicodedata
 import urllib.request
 from pathlib import Path
 from urllib.parse import quote, urlparse
@@ -173,6 +174,63 @@ def probe(url: str) -> dict:
         "uploader": info.get("uploader"),
         "qualities": heights,
     }
+
+
+def thumbnail_candidates(url: str) -> tuple[list[str], str | None]:
+    """Thumbnail URLs for a post, best first (yt-dlp lists them worst to best), and the post title."""
+    info = _extract(url)
+    # JPEG wins a tie with WebP of the same size: no re-encode needed.
+    # X lists its "orig" size without dimensions, below "large": put the original first.
+    ranked = sorted(info.get("thumbnails") or [], reverse=True, key=lambda t: (
+        "name=orig" in (t.get("url") or ""), t.get("preference") or 0,
+        (t.get("width") or 0) * (t.get("height") or 0), ".jpg" in (t.get("url") or "")))
+    urls = [t.get("url") for t in ranked]
+    if info.get("thumbnail") not in urls:  # set by a fallback (e.g. Pinterest's original image): best we have
+        urls.insert(0, info.get("thumbnail"))
+    else:
+        urls.append(info.get("thumbnail"))
+    return [u for u in dict.fromkeys(urls) if u and u.startswith(("http://", "https://"))], info.get("title")
+
+
+MAX_IMAGE = 25 * 1024 * 1024
+
+
+def fetch_thumbnail(urls: list[str], job: Job, key: str) -> Path:
+    """Download the first thumbnail URL that works. WebP/AVIF become JPEG so every viewer opens them."""
+    ck = hashlib.sha1(f"thumb|{key}".encode()).hexdigest()
+    cached = db.cache_get(ck)
+    if cached and Path(cached["path"]).exists():
+        return Path(cached["path"])
+    out_dir = config.CACHE_DIR / ck
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for i, url in enumerate(urls[:8]):
+        _check_url(url)
+        job.update("Downloading thumbnail", 0.2 + 0.6 * i / max(len(urls), 1))
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                ctype = (r.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+                data = r.read(MAX_IMAGE + 1)
+        except Exception:
+            continue  # e.g. YouTube's maxresdefault is missing on older videos: try the next size
+        if not ctype.startswith("image/") or not data or len(data) > MAX_IMAGE:
+            continue
+        ext = {"image/jpeg": ".jpg", "image/jpg": ".jpg", "image/png": ".png"}.get(ctype)
+        raw = out_dir / f"raw{ext or '.img'}"
+        raw.write_bytes(data)
+        if ext:
+            path = raw
+        else:
+            path = out_dir / "thumbnail.jpg"
+            proc = subprocess.run([config.FFMPEG, "-nostdin", "-y", "-v", "error", "-i", str(raw), "-frames:v", "1",
+                                   "-q:v", "2", str(path)], capture_output=True)
+            raw.unlink(missing_ok=True)
+            if proc.returncode != 0:
+                continue
+        db.cache_put(ck, str(path), None)
+        return path
+    shutil.rmtree(out_dir, ignore_errors=True)
+    raise UserError("No thumbnail could be downloaded for this video.")
 
 
 def _format_selector(height: int | None, audio_only: bool) -> str:
@@ -406,12 +464,14 @@ def extract_audio(src: Path, dst: Path) -> Path:
 
 
 def safe_name(title: str | None, fallback: str = "video") -> str:
-    name = re.sub(r'[\\/:*?"<>|\n\r\t]+', " ", title or "").strip()[:80].strip(" .")
+    # Chrome also refuses "~" and invisible characters (Unicode C*: emoji joiners, direction marks).
+    text = "".join(" " if unicodedata.category(c)[0] == "C" else c for c in title or "")
+    name = " ".join(re.sub(r'[\\/:*?"<>|~]+', " ", text).split())[:80].strip(" .")
     return name or fallback
 
 
-def download_name(src: Path, title: str | None, platform: str) -> str:
-    return f"{platform} - {safe_name(title)}{src.suffix}"
+def download_name(src: Path, title: str | None, platform: str, suffix: str = "") -> str:
+    return f"{platform} - {safe_name(title)}{suffix}{src.suffix}"
 
 
 def save_to_downloads(src: Path, title: str | None, platform: str) -> Path:

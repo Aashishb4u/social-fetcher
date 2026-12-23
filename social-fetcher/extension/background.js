@@ -7,12 +7,12 @@ const START_HINT = 'Backend is not running. Start it with: cd backend && ./run.s
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 
 // ---------- backend calls ----------
-async function api(path, { method = 'GET', body } = {}) {
+async function api(path, { method = 'GET', body, headers = {} } = {}) {
   let res;
   try {
     res = await fetch(API + path, {
       method,
-      headers: { 'X-SF-Client': 'extension', ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      headers: { 'X-SF-Client': 'extension', ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
       body: body ? JSON.stringify(body) : undefined,
     });
   } catch {
@@ -69,13 +69,27 @@ function broadcast(msg, tabId) {
 
 // ---------- jobs ----------
 async function startJob({ action, video, quality, tabId }) {
+  if (action === 'thumbnail') return startThumbnail(video, tabId);
   if (video.drm) throw new Error('This video is DRM-protected and cannot be processed.');
   video = await resolve(video, tabId);
   if (!video.pageUrl && !video.mediaUrl && !video.variants) throw new Error('No source found for this video. Open the post itself and try again.');
   const body = action === 'download' ? { ...source(video), quality, deliver: 'browser' }
     : action === 'mp3' ? { ...source(video), format: 'mp3', deliver: 'browser' } : source(video);
-  const job = await api(`/${action === 'mp3' ? 'download' : action}`, { method: 'POST', body });
+  // The optional Gemini key lives in this browser only; it is sent for transcription and nothing else.
+  const gem = action === 'transcribe' ? (await chrome.storage.local.get('geminiKey')).geminiKey : null;
+  const job = await api(`/${action === 'mp3' ? 'download' : action}`, {
+    method: 'POST', body, headers: gem ? { 'X-Gemini-Key': gem } : {},
+  });
   await track({ job, action, video, tabId });
+  return job;
+}
+
+// Reel cover only: the content script already looked up the image URL, so no video source is sent.
+async function startThumbnail(video, tabId) {
+  const job = await api('/download', {
+    method: 'POST', body: { ...source(video), format: 'thumbnail', deliver: 'browser', thumbnail_url: video.thumbnailUrl },
+  });
+  await track({ job, action: 'thumbnail', video, tabId });
   return job;
 }
 
@@ -131,12 +145,20 @@ async function poll(jobId) {
         if (++failures < 4) continue;
         job = { ...(await get('jobs', {}))[jobId]?.job, status: 'error', error: e.message };
       }
+      // A backend started before thumbnails existed ignores `format` and returns the video.
+      if (job.status === 'done' && !/\.(jpe?g|png)$/i.test(job.result?.filename || '')
+          && (await get('jobs', {}))[jobId]?.action === 'thumbnail') {
+        job = { ...job, status: 'error', error: 'The backend is out of date. Run ./install.sh, then try again.' };
+      }
       let downloadId;
       if (job.status === 'done' && job.result?.file_url) {
         // Chrome saves the file itself: its toolbar download bubble appears and "Show in folder" works.
         try {
+          // Download All names files itself (folder/001); keep the backend's extension.
+          const saveAs = (await get('jobs', {}))[jobId]?.video?.saveAs;
+          const filename = saveAs ? saveAs + (job.result.filename.match(/\.\w+$/)?.[0] || '') : job.result.filename;
           downloadId = await chrome.downloads.download({
-            url: API + job.result.file_url, filename: job.result.filename, conflictAction: 'uniquify',
+            url: API + job.result.file_url, filename, conflictAction: 'uniquify',
           });
         } catch (e) {
           job = { ...job, status: 'error', error: `Chrome could not save the file: ${e.message}` };
@@ -166,7 +188,7 @@ get('jobs', {}).then((jobs) => {
 const handlers = {
   async videos(msg, sender) {
     const tabId = sender.tab.id;
-    await set(`videos:${tabId}`, { url: msg.url, videos: msg.videos });
+    await set(`videos:${tabId}`, { url: msg.url, videos: msg.videos, reels: msg.reels });
     broadcast({ type: 'videos', tabId });
   },
   async probe(msg, sender) {

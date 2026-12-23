@@ -113,6 +113,8 @@ say "Starting the server in the background (port $PORT)"
 if [ "$OS" = Darwin ]; then
   mkdir -p "$(dirname "$PLIST")" "$(dirname "$LOG")"
   launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
+  # bootout returns before the old server has exited, and bootstrap fails (error 5) until it has
+  for _ in $(seq 1 30); do launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || break; sleep 1; done
   stop_manual_server
   cat > "$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

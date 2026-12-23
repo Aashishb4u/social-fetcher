@@ -106,3 +106,21 @@ select { font: inherit; padding: 6px; border-radius: 9px; border: 1px solid var(
   50% { transform: scale(1.08); filter: brightness(1.12) saturate(1.25) drop-shadow(0 0 5px rgba(140, 90, 255, .55)); }
 }
 @media (prefers-reduced-motion: reduce) { .brand img { animation: none; } }
+
+/* Gemini key box */
+.gem { margin-top: 14px; border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; background: var(--card); }
+.gem summary { cursor: pointer; font-weight: 600; font-size: 13px; }
+.gem-state { font-weight: 600; font-size: 11px; margin-left: 6px; padding: 1px 7px; border-radius: 6px; background: var(--line); color: var(--muted); }
+.gem-state.on { background: #dcfce7; color: #166534; }
+.gem-row { display: flex; gap: 6px; margin: 8px 0; }
+.gem-row input { flex: 1; min-width: 0; font: inherit; padding: 7px 9px; border-radius: 9px; border: 1px solid var(--line); background: var(--bg, #fff); color: var(--text); }
+
+/* Reel thumbnails: compact rows */
+.reels-head { font-size: 13px; margin: 0 0 6px; }
+.reels { list-style: none; margin: 0; padding: 0; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+.reel { display: flex; align-items: center; gap: 10px; padding: 6px 8px; }
+.reel + .reel { border-top: 1px solid var(--line); }
+.reel-img { width: 32px; height: 44px; flex: none; border-radius: 6px; background: var(--line) center/cover no-repeat; }
+.reel .grow > span { display: block; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reel .ok { color: #16a34a; } .reel .err { color: #dc2626; white-space: normal; }
+.reel .btn { flex: none; padding: 5px 9px; font-size: 12px; }

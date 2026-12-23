@@ -5,12 +5,12 @@ import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
-from . import config, db, jobs, media, transcriber
+from . import config, db, gemini, jobs, media, transcriber
 from .jobs import Job, UserError
 
 @asynccontextmanager
@@ -64,7 +64,8 @@ class Source(BaseModel):
 
 class DownloadReq(Source):
     quality: int | None = None      # max height in px; None = best
-    format: str = "mp4"             # "mp3": audio only
+    format: str = "mp4"             # "mp3": audio only; "thumbnail": the cover image
+    thumbnail_url: str | None = None  # best cover image found in the page (Instagram, LinkedIn)
     deliver: str = "disk"           # "browser": Chrome saves the file (shows its download bubble)
 
 
@@ -132,7 +133,7 @@ def files(job_id: str):
     if job_id not in _deliveries or not _deliveries[job_id][0].exists():
         raise HTTPException(404, "File is no longer available. Download it again.")
     path, name = _deliveries[job_id]
-    return FileResponse(path, filename=name, media_type={".mp4": "video/mp4", ".mp3": "audio/mpeg"}.get(path.suffix))
+    return FileResponse(path, filename=name, media_type={".mp4": "video/mp4", ".mp3": "audio/mpeg", ".jpg": "image/jpeg", ".png": "image/png"}.get(path.suffix))
 
 
 def _audio_mp3(req: "DownloadReq", job: Job) -> tuple[Path, str, dict]:
@@ -148,13 +149,34 @@ def _audio_mp3(req: "DownloadReq", job: Job) -> tuple[Path, str, dict]:
     return path, url, info
 
 
+def _thumbnail(req: "DownloadReq", job: Job) -> tuple[Path, str, dict]:
+    """Highest-resolution cover: the page's own (Instagram/LinkedIn), else yt-dlp's list, else the poster."""
+    urls = [u for u in (req.thumbnail_url,) if u]
+    key, title = req.source_key(), req.title
+    if not urls and not req.variants and (req.page_url or req.media_url):
+        job.update("Looking up thumbnails", 0.05)
+        try:
+            key, (urls, title) = _first_working(req, media.thumbnail_candidates)
+            title = title or req.title
+        except UserError:
+            urls = []
+    if req.thumbnail and req.thumbnail.startswith(("http://", "https://")):
+        urls.append(req.thumbnail)  # the <video> poster: lower resolution, last resort
+    if not urls:
+        raise UserError("No thumbnail found for this video.")
+    return media.fetch_thumbnail(urls, job, key or urls[0]), key, {"title": title}
+
+
 @app.post("/download")
 def download(req: DownloadReq):
-    _candidates(req)
+    if req.format != "thumbnail" or not (req.thumbnail_url or req.thumbnail):
+        _candidates(req)
 
     def work(job: Job):
         if req.format == "mp3":
             path, url, info = _audio_mp3(req, job)
+        elif req.format == "thumbnail":
+            path, url, info = _thumbnail(req, job)
         elif req.variants:
             v = _pick(req.variants, req.quality)
             path, cached = media.fetch_streams(v.url, v.audio_url, job, f"{req.source_key()}|{v.height}", req.duration,
@@ -163,11 +185,12 @@ def download(req: DownloadReq):
         else:
             url, (path, info) = _first_working(
                 req, lambda u: media.fetch(u, job, height=req.quality, progress_span=(0.0, 0.7)))
-        if req.format != "mp3":
+        if req.format == "mp4":
             path = media.playable(path, job, req.duration)
         platform = req.platform or media.platform_of(req.page_url or url)
         if req.deliver == "browser":
-            name = media.download_name(path, info.get("title") or req.title, platform)
+            name = media.download_name(path, info.get("title") or req.title, platform,
+                                       " (thumbnail)" if req.format == "thumbnail" else "")
             _deliveries[job.id] = (path, name)
             return {"filename": name, "file_url": f"/files/{job.id}", "size": path.stat().st_size,
                     "cached": bool(info.get("cached"))}
@@ -179,7 +202,7 @@ def download(req: DownloadReq):
 
 
 def _transcribe_file(job: Job, media_path: Path | None, duration: float | None, span_start: float,
-                     remote_audio: str | None = None) -> dict:
+                     remote_audio: str | None = None, gemini_key: str | None = None) -> dict:
     wav = config.TMP_DIR / f"{job.id}.wav"
     try:
         if remote_audio:
@@ -187,29 +210,35 @@ def _transcribe_file(job: Job, media_path: Path | None, duration: float | None, 
         else:
             job.update("Extracting audio (FFmpeg)", span_start)
             media.extract_audio(media_path, wav)
-        return transcriber.transcribe(wav, job, duration, (span_start + 0.05, 1.0))
+        result = transcriber.transcribe(wav, job, duration, (span_start + 0.05, 0.9 if gemini_key else 1.0))
+        if gemini_key:
+            return gemini.refine(gemini_key, wav, result, job, (0.9, 1.0))
+        return {**result, "engine": "whisper"}
     finally:
         wav.unlink(missing_ok=True)
 
 
 @app.post("/transcribe")
-def transcribe(req: TranscribeReq):
+def transcribe(req: TranscribeReq, x_gemini_key: str | None = Header(None)):
     _candidates(req)
+    gkey = (x_gemini_key or "").strip() or None
 
     def work(job: Job):
         key = req.source_key()
-        if not req.force and (existing := db.find_transcript_by_url(key)):
+        existing = db.find_transcript_by_url(key)
+        # A plain-Whisper transcript is redone when a Gemini key is now available.
+        if not req.force and existing and (not gkey or existing.get("engine") == "whisper+gemini"):
             return {"transcript_id": existing["id"], "reused": True}
         if req.variants:
             # Separate audio stream if there is one, else the smallest muxed file.
             v = next((v for v in req.variants if v.audio_url), None) or _pick(req.variants, 1)
             url, info = key, {"title": req.title, "duration": req.duration}
-            result = _transcribe_file(job, None, req.duration, 0.35, remote_audio=v.audio_url or v.url)
+            result = _transcribe_file(job, None, req.duration, 0.35, remote_audio=v.audio_url or v.url, gemini_key=gkey)
         else:
             url, (path, info) = _first_working(
                 req, lambda u: media.fetch(u, job, audio_only=True, progress_span=(0.0, 0.35))
             )
-            result = _transcribe_file(job, path, info.get("duration"), 0.35)
+            result = _transcribe_file(job, path, info.get("duration"), 0.35, gemini_key=gkey)
         row = db.add_transcript(
             source_url=key,
             platform=req.platform or media.platform_of(req.page_url or url),
@@ -219,14 +248,16 @@ def transcribe(req: TranscribeReq):
             language=result["language"],
             text=result["text"],
             segments=json.dumps(result["segments"]),
+            engine=result["engine"],
         )
-        return {"transcript_id": row["id"], "reused": False}
+        return {"transcript_id": row["id"], "reused": False, "note": result.get("note")}
 
     return jobs.submit("transcribe", work).public()
 
 
 @app.post("/upload")
-def upload(file: UploadFile = File(...)):
+def upload(file: UploadFile = File(...), x_gemini_key: str | None = Header(None)):
+    gkey = (x_gemini_key or "").strip() or None
     """Transcribe a video/audio file the user provides (the authorised fallback)."""
     tmp = config.TMP_DIR / f"upload-{uuid.uuid4().hex}{Path(file.filename or 'f').suffix}"
     size = 0
@@ -242,15 +273,15 @@ def upload(file: UploadFile = File(...)):
     def work(job: Job):
         try:
             media.verify(tmp)
-            result = _transcribe_file(job, tmp, None, 0.0)
+            result = _transcribe_file(job, tmp, None, 0.0, gemini_key=gkey)
         finally:
             tmp.unlink(missing_ok=True)
         row = db.add_transcript(
             source_url=None, platform="Local file", title=file.filename, thumbnail=None,
             duration=result["duration"], language=result["language"], text=result["text"],
-            segments=json.dumps(result["segments"]),
+            segments=json.dumps(result["segments"]), engine=result["engine"],
         )
-        return {"transcript_id": row["id"], "reused": False}
+        return {"transcript_id": row["id"], "reused": False, "note": result.get("note")}
 
     return jobs.submit("transcribe", work).public()
 

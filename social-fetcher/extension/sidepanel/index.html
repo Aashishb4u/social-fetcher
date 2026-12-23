@@ -15,7 +15,7 @@
   <section id="offline" class="banner" hidden>
     <strong>Local backend is not running</strong>
     <p>Downloads and transcription run on your computer. Open a terminal and start the backend:</p>
-    <div class="code"><code id="startCmd">cd social-fetcher/backend && ./run.sh</code>
+    <div class="code"><code id="startCmd">cd social-fetcher/social-fetcher/backend && ./run.sh</code>
       <button class="icon-btn" id="copyCmd" title="Copy command" aria-label="Copy command">⧉</button></div>
     <p class="muted">First time? See README.md for setup. This panel reconnects automatically.</p>
   </section>
@@ -28,11 +28,28 @@
   <main>
     <section id="view-page" class="view">
       <div id="videos" class="list"></div>
+      <div id="reelsBox" hidden>
+        <h2 class="reels-head">Reel thumbnails</h2>
+        <ul id="reels" class="reels"></ul>
+        <p class="muted small">Scroll the Reels page to list more.</p>
+      </div>
       <div id="empty" class="empty" hidden>
         <p id="emptyText">No videos detected on this page yet.</p>
         <p class="muted" id="emptyHint">Scroll to a video or press play, then refresh.</p>
         <button class="btn ghost" id="rescan">Refresh</button>
       </div>
+      <details class="gem" id="gem">
+        <summary>More accurate transcripts <span id="gemState" class="gem-state"></span></summary>
+        <label for="gemKey" class="small">Put your Gemini key for more accuracy in transcript.</label>
+        <div class="gem-row">
+          <input type="password" id="gemKey" placeholder="Gemini API key" autocomplete="off" spellcheck="false" />
+          <button class="btn" id="gemSave">Save</button>
+          <button class="btn ghost" id="gemRemove" hidden>Remove</button>
+        </div>
+        <p class="muted small">Whisper writes a draft on your Mac. Gemini then checks that draft against the audio.
+          With a key saved, the audio of each video you transcribe is sent to Google. The key stays in this browser.
+          <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">Get a free key</a></p>
+      </details>
       <div class="upload">
         <label class="btn ghost full" for="file">Transcribe a local file…</label>
         <input type="file" id="file" accept="video/*,audio/*" hidden />

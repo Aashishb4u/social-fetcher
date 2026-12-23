@@ -6,7 +6,7 @@ const fmtDur = (s) => (s == null ? '' : `${Math.floor(s / 60)}:${String(Math.rou
 const fmtDate = (t) => new Date(t * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const send = (msg) => chrome.runtime.sendMessage(msg).catch((e) => ({ ok: false, error: e.message }));
 
-const state = { tabId: null, tabUrl: '', videos: [], jobs: {}, online: null, qualities: {}, chosen: {}, viewer: null };
+const state = { tabId: null, tabUrl: '', videos: [], reels: [], titles: {}, jobs: {}, online: null, qualities: {}, chosen: {}, viewer: null };
 
 async function api(path, opts = {}) {
   const res = await fetch(API + path, { ...opts, headers: { 'X-SF-Client': 'sidepanel', ...(opts.headers || {}) } });
@@ -36,7 +36,7 @@ async function checkHealth() {
     state.online = false;
   }
   renderStatus();
-  if (before !== state.online) renderVideos();  // buttons depend on the connection
+  if (before !== state.online) { renderVideos(); renderReels(); }  // buttons depend on the connection
 }
 
 function renderStatus() {
@@ -61,8 +61,11 @@ async function refreshState() {
   const r = await send({ type: 'state', tabId: state.tabId });
   if (!r.ok) return;
   state.videos = r.page.videos || [];
+  state.reels = r.page.reels || [];
   state.jobs = r.jobs || {};
   renderVideos();
+  renderReels();
+  loadTitles();
   renderStatus();
 }
 
@@ -82,7 +85,7 @@ function jobBlock(entry, action) {
   }
   if (job.status === 'error') return `<div class="result err">✕ ${esc(job.error)}</div>`;
   const indet = !job.progress;
-  return `<div class="progress"><div class="muted small">${action === 'download' ? 'Download' : action === 'mp3' ? 'MP3' : 'Transcription'}: ${esc(job.stage)}</div>
+  return `<div class="progress"><div class="muted small">${{ download: 'Download', mp3: 'MP3' }[action] || 'Transcription'}: ${esc(job.stage)}</div>
     <div class="bar ${indet ? 'indet' : ''}"><i style="width:${Math.round((job.progress || 0) * 100)}%"></i></div></div>`;
 }
 
@@ -95,12 +98,12 @@ function renderVideos() {
   // Re-rendering would close an open quality dropdown; wait until it loses focus.
   if (document.activeElement?.tagName === 'SELECT') { renderPending = true; return; }
   renderPending = false;
-  const supported = /instagram|facebook|linkedin|(^|\/\/|\.)x\.com|twitter|pinterest/.test(state.tabUrl);
-  $('#count').textContent = state.videos.length;
-  $('#empty').hidden = state.videos.length > 0;
+  const supported = /instagram|facebook|linkedin|(^|\/\/|\.)x\.com|twitter|pinterest|youtube/.test(state.tabUrl);
+  $('#count').textContent = state.videos.length + state.reels.length;
+  $('#empty').hidden = state.videos.length + state.reels.length > 0;
   $('#emptyText').textContent = supported
     ? 'No videos detected on this page yet.'
-    : 'Open Instagram, Facebook, LinkedIn, X or Pinterest to detect videos.';
+    : 'Open Instagram, Facebook, LinkedIn, X, Pinterest or YouTube to detect videos.';
   $('#rescan').hidden = !supported;
   $('#emptyHint').hidden = !supported;
   $('#videos').innerHTML = state.videos.map((v) => {
@@ -113,7 +116,7 @@ function renderVideos() {
     const off = !v.usable || !state.online;
     return `<article class="card" data-id="${esc(v.id)}">
       <div class="card-top">
-        <button class="thumb" data-highlight="${esc(v.id)}" title="Show on page" style="${v.thumbnail ? `background-image:url('${esc(v.thumbnail)}')` : ''}">
+          <button class="thumb" data-highlight="${esc(v.id)}" title="Show on page" style="${v.thumbnail ? `background-image:url('${esc(v.thumbnail)}')` : ''}">
           ${v.duration ? `<span class="dur">${fmtDur(v.duration)}</span>` : ''}</button>
         <div class="meta grow">
           <span class="chip">${esc(v.platform)}</span>
@@ -207,6 +210,50 @@ $('#videos').addEventListener('click', async (e) => {
   if (!r.ok) { toast(r.error, 'err'); btn.disabled = false; }
 });
 
+// ---------- reel thumbnails (profile Reels page) ----------
+const reelTitle = (code) => state.titles[code] || `Reel ${code}`;
+
+function renderReels() {
+  $('#reelsBox').hidden = !state.reels.length;
+  $('#reels').innerHTML = state.reels.map(({ code, preview }) => {
+    const e = latestJob(`reel:${code}`, 'thumbnail');
+    const status = e?.job.status;
+    const busy = status === 'queued' || status === 'running';
+    const note = status === 'done' ? '<span class="ok">✓ Downloaded</span>'
+      : status === 'error' ? `<span class="err">${esc(e.job.error)}</span>` : '';
+    return `<li class="reel">
+      <span class="reel-img" style="${preview ? `background-image:url('${esc(preview)}')` : ''}"></span>
+      <span class="grow"><span class="reel-title" title="${esc(reelTitle(code))}">${esc(reelTitle(code))}</span>${note}</span>
+      <button class="btn ghost" data-reel="${esc(code)}" aria-label="Download thumbnail: ${esc(reelTitle(code))}" ${!state.online || busy ? 'disabled' : ''}>${busy ? '…' : 'Download'}</button>
+    </li>`;
+  }).join('');
+}
+
+// Instagram has no reel titles: use the caption's first line. One request at a time, only while the panel is open.
+let titlesLoading = false, titlesPausedUntil = 0;
+async function loadTitles() {
+  if (titlesLoading || Date.now() < titlesPausedUntil) return;
+  titlesLoading = true;
+  const tabId = state.tabId;
+  let next;
+  while (tabId === state.tabId && (next = state.reels.find((x) => !(x.code in state.titles)))) {
+    const r = await chrome.tabs.sendMessage(tabId, { type: 'reelInfo', code: next.code }).catch(() => null);
+    if (!r?.ok) { titlesPausedUntil = Date.now() + 60000; break; }  // refused: do not hammer Instagram
+    state.titles[next.code] = r.title || 'Untitled reel';
+    renderReels();
+    await new Promise((done) => setTimeout(done, 300));
+  }
+  titlesLoading = false;
+}
+
+$('#reels').addEventListener('click', async (e) => {
+  const btn = e.target.closest('[data-reel]');
+  if (!btn) return;
+  btn.disabled = true;
+  const r = await chrome.tabs.sendMessage(state.tabId, { type: 'reelThumb', code: btn.dataset.reel }).catch(() => null);
+  if (!r?.ok) { toast(r?.error || 'Reload the Instagram page and try again.', 'err'); btn.disabled = false; }
+});
+
 $('#rescan').addEventListener('click', () => send({ type: 'tab', tabId: state.tabId, payload: { type: 'rescan' } }));
 
 // ---------- local file ----------
@@ -218,7 +265,8 @@ $('#file').addEventListener('change', async (e) => {
   try {
     const fd = new FormData();
     fd.append('file', file);
-    const job = await api('/upload', { method: 'POST', body: fd });
+    const { geminiKey } = await chrome.storage.local.get('geminiKey');
+    const job = await api('/upload', { method: 'POST', body: fd, headers: geminiKey ? { 'X-Gemini-Key': geminiKey } : {} });
     await send({ type: 'track', job, action: 'transcribe', video: { id: `file-${job.id}`, platform: 'Local file', title: file.name } });
     toast('Transcribing… the result opens here when ready.');
   } catch (err) {
@@ -289,7 +337,7 @@ async function openTranscript(id) {
   }
   const t = state.viewer;
   $('#vTitle').textContent = t.title || 'Transcript';
-  $('#vMeta').textContent = [t.platform, fmtDate(t.created_at), t.duration && fmtDur(t.duration), t.language?.toUpperCase()]
+  $('#vMeta').textContent = [t.platform, fmtDate(t.created_at), t.duration && fmtDur(t.duration), t.language?.toUpperCase(), t.engine === 'whisper+gemini' && 'Refined with Gemini']
     .filter(Boolean).join(' · ');
   renderViewerText();
   $('#viewer').hidden = false;
@@ -339,12 +387,37 @@ document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () 
 
 $('#copyCmd').addEventListener('click', () => navigator.clipboard.writeText($('#startCmd').textContent).then(() => toast('Command copied', 'ok')));
 
+// Gemini key (optional): chrome.storage.local, so it survives restarts but never leaves this browser except
+// as a header to the local backend when a transcription starts.
+async function renderGem() {
+  const { geminiKey } = await chrome.storage.local.get('geminiKey');
+  $('#gemState').textContent = geminiKey ? `on · …${geminiKey.slice(-4)}` : 'off';
+  $('#gemState').classList.toggle('on', !!geminiKey);
+  $('#gemRemove').hidden = !geminiKey;
+  $('#gemKey').value = '';
+  $('#gemKey').placeholder = geminiKey ? 'Paste a new key to replace it' : 'Gemini API key';
+}
+$('#gemSave').addEventListener('click', async () => {
+  const key = $('#gemKey').value.trim();
+  if (!key) return toast('Paste your Gemini key first.', 'err');
+  await chrome.storage.local.set({ geminiKey: key });
+  await renderGem();
+  toast('Saved. New transcripts will be checked by Gemini.', 'ok');
+});
+$('#gemRemove').addEventListener('click', async () => {
+  await chrome.storage.local.remove('geminiKey');
+  await renderGem();
+  toast('Gemini key removed.', 'ok');
+});
+renderGem();
+
 chrome.runtime.onMessage.addListener((msg) => {
   if (msg.type === 'videos' && msg.tabId === state.tabId) refreshState();
   if (msg.type === 'job') {
     state.jobs[msg.jobId] = msg;
     renderVideos();
     renderStatus();
+    if (msg.job.status === 'done' && msg.action === 'transcribe' && msg.job.result?.note) toast(msg.job.result.note, 'err');
     if (msg.job.status === 'done' && msg.action !== 'transcribe') toast(`Downloaded: ${msg.job.result.filename}`, 'ok');
     if (msg.job.status === 'error' && !state.videos.some((v) => v.id === msg.videoId)) toast(msg.job.error, 'err');
   }
