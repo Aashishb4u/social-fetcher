@@ -53,9 +53,13 @@ Then block port 5005 from outside in the server's firewall.
 
 ## Use a second device
 
-1. Press **Start teleprompter**, or **Get a code** to connect before you start. A six-character code appears.
-2. On the other device, open the address shown next to the code. Both devices must be on the same network.
-3. Type the code and press **Join**.
+**Phone or tablet:** press **Connect device**, then scan the QR code with the camera. There is nothing to type.
+
+**Laptop, or without a camera:** open the address shown under the QR code and type the six-character code
+next to **Join with a code**.
+
+Both ways join the same session. When you run the app on your own computer, both devices must be on the
+same network.
 
 The second device becomes a remote: play, pause, speed, text size, mirror, reverse, and moving through
 the script all work from either device. **Show full screen** and **Use as remote** swap what a device shows,
@@ -65,7 +69,7 @@ so a laptop can control a phone as well.
 - When two devices change the same thing at once, the last change wins on all of them. This also applies to
   the script text, so edit it on one device at a time.
 - A session ends 30 minutes after its last device disconnects, or when the server stops.
-- Anyone with the code can read and change the script. Use HTTPS if you host this on the internet.
+- The QR code contains the session code. Anyone who can scan it or read the code can read and change the script. Use HTTPS if you host this on the internet.
 - Phones only allow a page to keep the screen on over HTTPS. On a plain network address, raise the phone's
   auto-lock time if the phone is the teleprompter.
 

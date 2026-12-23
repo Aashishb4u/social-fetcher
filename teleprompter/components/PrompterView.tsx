@@ -14,7 +14,7 @@ const IDLE_MS = 2500;
 const REMOTE_LOOK = { size: 28, mirror: false, reverse: false }; // a remote is read up close, not through glass
 
 /** The script and its controls: full screen for reading, or as a remote with everything in view. */
-export function PrompterView({ paragraphs, seconds, settings, startAnchor, playing, session, remote, onPlaying, onChange, onRemote, onExit }: {
+export function PrompterView({ paragraphs, seconds, settings, startAnchor, playing, session, remote, onPlaying, onChange, onRemote, onConnect, onExit }: {
   paragraphs: string[][];
   seconds: number;
   settings: Settings;
@@ -25,6 +25,7 @@ export function PrompterView({ paragraphs, seconds, settings, startAnchor, playi
   onPlaying: (playing: boolean, ended: boolean) => void;
   onChange: (patch: Partial<Settings>) => void;
   onRemote: (remote: boolean) => void;
+  onConnect: () => void;
   /** Receives the reading position, so the next start can carry on from it. */
   onExit: (anchor: number) => void;
 }) {
@@ -60,6 +61,7 @@ export function PrompterView({ paragraphs, seconds, settings, startAnchor, playi
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
+      if (document.querySelector("dialog[open]")) return; // Escape closes the dialog, not the teleprompter
       wake();
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === "Escape") return exit();
@@ -95,7 +97,7 @@ export function PrompterView({ paragraphs, seconds, settings, startAnchor, playi
       {/* After a click or tap, keys go back to the script instead of repeating the last button.
           preventScroll matters: a plain focus() cancels a smooth jump that has just begun. */}
       <div className="bar" onPointerUp={() => setTimeout(() => scrollerRef.current?.focus({ preventScroll: true }))}>
-        <SessionLine session={session} remote={remote} onRemote={onRemote} />
+        <SessionLine session={session} remote={remote} onRemote={onRemote} onConnect={onConnect} />
         <div className="scrub" inert={cutOff}>
           <time>{formatTime(progress * seconds)}</time>
           <input type="range" min={0} max={1} step={0.001} value={progress} aria-label="Position in script"

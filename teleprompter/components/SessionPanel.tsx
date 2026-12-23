@@ -12,7 +12,7 @@ const others = (devices = 1) =>
   devices < 2 ? "No other device yet" : devices === 2 ? "1 other device connected" : `${devices - 1} other devices connected`;
 
 /** In the editor: get a code for this script, or join another device with its code. */
-export function SessionPanel({ session }: { session: Session }) {
+export function SessionPanel({ session, onConnect }: { session: Session; onConnect: () => void }) {
   const [typed, setTyped] = useState("");
   const { status, code, devices, address, error } = session;
 
@@ -25,6 +25,7 @@ export function SessionPanel({ session }: { session: Session }) {
           {status === "live" && devices === 1 &&
             <span>. Open {address ? <b>{address}</b> : "this page"} on it and enter this code.</span>}
         </p>
+        <button type="button" className="text-button" onClick={onConnect}>Connect device</button>
         <button type="button" className="text-button" onClick={session.leave}>Leave session</button>
       </section>
     );
@@ -45,15 +46,15 @@ export function SessionPanel({ session }: { session: Session }) {
           autoComplete="off" autoCapitalize="characters" autoCorrect="off" spellCheck={false} />
         <button type="submit" className="join" disabled={typed.replace(/[^a-z0-9]/gi, "").length !== CODE_LENGTH}>Join</button>
       </form>
-      <button type="button" className="text-button" onClick={session.create}>Get a code</button>
+      <button type="button" className="text-button" onClick={onConnect}>Connect device</button>
       {error && <p className="error" role="alert">{error}</p>}
     </section>
   );
 }
 
 /** In the teleprompter bar: the same facts on one line. */
-export function SessionLine({ session, remote, onRemote }: {
-  session: Session; remote: boolean; onRemote: (remote: boolean) => void;
+export function SessionLine({ session, remote, onRemote, onConnect }: {
+  session: Session; remote: boolean; onRemote: (remote: boolean) => void; onConnect: () => void;
 }) {
   const { status, code, devices, error } = session;
   return (
@@ -62,8 +63,8 @@ export function SessionLine({ session, remote, onRemote }: {
       <span role="status">
         {status === "reconnecting" ? "Reconnecting…" : status === "connecting" ? "Connecting…" : code ? others(devices) : error}
       </span>
-      {status === "off" && <button type="button" className="text-button" onClick={session.create}>Get a code</button>}
-      {code && <button type="button" className="text-button" onClick={() => onRemote(!remote)}>{remote ? "Show full screen" : "Use as remote"}</button>}
+      {!remote && <button type="button" className="text-button" onClick={onConnect}>Connect device</button>}
+      {code && (remote || devices! > 1) && <button type="button" className="text-button" onClick={() => onRemote(!remote)}>{remote ? "Show full screen" : "Use as remote"}</button>}
       {code && <button type="button" className="text-button" onClick={session.leave}>Leave</button>}
     </div>
   );
